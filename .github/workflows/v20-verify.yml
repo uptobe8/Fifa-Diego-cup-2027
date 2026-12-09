@@ -1,0 +1,39 @@
+name: V20 - Build and verify original GameplayFootball
+on:
+  push:
+    branches: [v20-gameplayfootball-integracion]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original engine and web viewer
+        run: docker build -t gameplayfootball:v20 .
+      - name: Smoke test native engine and web entrypoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name gameplayfootball-test -e VNC_PASSWORD=TestOnly -p 127.0.0.1:6080:6080 gameplayfootball:v20
+          trap 'docker logs gameplayfootball-test; docker rm -f gameplayfootball-test' EXIT
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:6080/partido/ >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:6080/partido/ >/dev/null
+          sleep 10
+          docker exec gameplayfootball-test sh -c 'pidof gameplayfootball && xdpyinfo >/dev/null'
+          docker exec gameplayfootball-test sh -c 'xwininfo -root -tree | grep -i gameplay'
+      - name: Publish tested image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:v20-preview"
+          docker tag gameplayfootball:v20 "$image"
+          docker push "$image"
