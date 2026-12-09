@@ -4,8 +4,7 @@ on:
     branches: [v20-gameplayfootball-integracion]
   workflow_dispatch:
 permissions:
-  contents: read
-  packages: write
+  contents: write
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -28,12 +27,23 @@ jobs:
           sleep 10
           docker exec gameplayfootball-test sh -c 'pidof gameplayfootball && xdpyinfo >/dev/null'
           docker exec gameplayfootball-test sh -c 'xwininfo -root -tree | grep -i gameplay'
-      - name: Publish tested image
+      - name: Export verified runtime
+        run: |
+          set -euo pipefail
+          mkdir runtime
+          cid=$(docker create gameplayfootball:v20)
+          trap 'docker rm "$cid"' EXIT
+          docker cp "$cid:/game" runtime/game
+          docker cp "$cid:/web" runtime/web
+          tar -C runtime -czf gameplayfootball-v20-runtime.tar.gz game web
+          sha256sum gameplayfootball-v20-runtime.tar.gz > gameplayfootball-v20-runtime.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gameplayfootball-v20-runtime
+          path: gameplayfootball-v20-runtime.tar.gz*
+          compression-level: 0
+      - name: Publish preview runtime release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:v20-preview"
-          docker tag gameplayfootball:v20 "$image"
-          docker push "$image"
+          gh release create v20-runtime-20261209 gameplayfootball-v20-runtime.tar.gz gameplayfootball-v20-runtime.tar.gz.sha256 --target "$GITHUB_SHA" --prerelease --title "V20 preview runtime" --notes "Isolated preview build; original engine and web viewer smoke test passed. Does not replace main."
